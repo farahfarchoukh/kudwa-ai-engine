@@ -1,7 +1,7 @@
 fastapi
 uvicorn[standard]
 sqlmodel
-openai
+openai>=1.0
 python-dotenv
 tqdm
 prophet   # optional – only needed for the demo forecast endpoint
