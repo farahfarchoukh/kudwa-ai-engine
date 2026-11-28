@@ -1,5 +1,6 @@
 # app/main.py
 import os
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, Depends, Body, Request
 from fastapi.responses import JSONResponse
 from sqlmodel import Session, select
@@ -7,7 +8,7 @@ from sqlmodel import SQLModel
 from .models import FinancialRecord
 from .crud import get_session, list_records, run_raw_sql, add_records
 from .ingestion import load_dataset
-from .llm import NLQueryEngine
+from .llm import NLQueryEngine, ProviderUnavailable, BadQuery
 from .utils import logger
 
 app = FastAPI(
@@ -93,8 +94,14 @@ async def nl_query(
     """
     Turn a free‑form question into a SQL query, run it, and generate a concise answer.
     """
-    engine = NLQueryEngine(os.getenv("OPENAI_API_KEY"))
-    sql, narrative = await engine.answer(question, session)
+    try:
+        engine = NLQueryEngine(os.getenv("OPENAI_API_KEY"))
+        sql, narrative = await engine.answer(question, session)
+    except BadQuery as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ProviderUnavailable as exc:
+        logger.warning("NL query provider unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail="reasoning service temporarily unavailable")
     return {"question": question, "sql": sql, "answer": narrative}
 
 # ------------------------------------------------------------------ #
@@ -113,8 +120,14 @@ async def nl_converse(
     """
     # Build a running prompt
     past = "\n".join([f"User: {q}\nAI: {a}" for q, a in conversation_history[-5:]])
-    engine = NLQueryEngine(os.getenv("OPENAI_API_KEY"))
-    sql, answer = await engine.answer(question, session, extra_context=past)
+    try:
+        engine = NLQueryEngine(os.getenv("OPENAI_API_KEY"))
+        sql, answer = await engine.answer(question, session, extra_context=past)
+    except BadQuery as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ProviderUnavailable as exc:
+        logger.warning("NL converse provider unavailable: %s", exc)
+        raise HTTPException(status_code=503, detail="reasoning service temporarily unavailable")
 
     # Store for next turn
     conversation_history.append((question, answer))
